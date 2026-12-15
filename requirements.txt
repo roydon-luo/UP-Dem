@@ -2,3 +2,4 @@ einops>=0.6
 numpy>=1.23
 Pillow>=9.0
 scipy>=1.9
+opencv-python-headless>=4.8

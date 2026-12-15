@@ -55,19 +55,31 @@ Run both inputs together with `python infer.py --rlp-root /path/to/paired --raw-
 
 ## Training
 
-Training data follows `dataset/scene/{0,45,90,135}.png`. Point `--train-root` to the parent directory containing the dataset folders, and repeat the option only when using multiple parent directories. For example:
+Training data follows `dataset/scene/{0,45,90,135}.png`. Point `--train-root` to the parent directory containing the dataset folders, and repeat the option only when using multiple parent directories. Direct scene folders and the PIDSR naming convention `RGB_{0,45,90,135}.png` are also supported. Supply a separate validation set with `--val-root`; benchmark test scenes should not be used for validation. For example:
 
 ```bash
-python train.py --train-root /path/to/trainsets --output-dir outputs/train --device cuda
+python train.py --train-root /path/to/trainsets --val-root /path/to/valsets --max-steps 100000 --output-dir outputs/train --device cuda
 ```
 
-Defaults are 100 epochs, batch size 24, 128×128 paired random crops, Adam at 1e-4, and seven iterative CDU blocks. The staged loss uses reconstruction MSE for epochs 1–10, adds polarization loss for epochs 11–31, and uses self-similarity plus polarization losses afterward. The latest training checkpoint is saved as `model.pth` after each epoch. A quick integration run is:
+Defaults are 100,000 optimizer updates, batch size 24, 128?128 paired random crops, Adam at 1e-4, and seven iterative CDU blocks. Training budgets are specified in updates rather than epochs so that the number of updates does not depend on the dataset size. The learning rate is multiplied by 0.1 after steps 50,000 and 75,000. The staged loss uses reconstruction MSE for the first 50 updates, adds polarization loss through step 155, and uses self-similarity plus polarization losses afterward. These loss-stage boundaries retain the previous PIDSR108/batch24 update counts and can be changed with `--mse-steps` and `--polar-steps`.
+
+Source images retain their original resolution and 8-bit or 16-bit precision before cropping, with normalization by 255 or 65535, respectively. Each training sample uses one uniformly random spatial crop shared by all four angles; flips and rotations are disabled by default. Validation uses a fixed 128?128 center crop per scene, aligned to the 4?4 CPFA pattern. Validation and checkpoint saving run every 100 updates (`--eval-every`) and at the final step. Full-resolution test evaluation remains separate from this validation signal.
+
+The latest training checkpoint is saved as `latest.pth`, and the checkpoint with the highest validation crop CPSNR is saved as `best.pth`. Resume training with:
 
 ```bash
-python train.py --train-root examples/paired --batch-size 1 --max-steps 1 --output-dir outputs/smoke --device cuda
+python train.py --train-root /path/to/trainsets --val-root /path/to/valsets --max-steps 100000 --output-dir outputs/train --device cuda --resume outputs/train/latest.pth
 ```
 
-Training from scratch depends on the dataset and augmentation used. The command above does not recreate the exact training set or experimental environment used for the released checkpoint. The available training code uses a noise scale of 0.04, whereas the paper reports 0.1; this discrepancy is being checked against the original experiment settings.
+`--max-steps` is the total update budget, including updates before resuming. Model, optimizer, learning rate, step counters, and Python/Torch random states are restored; the shuffled data pass restarts rather than restoring its exact sampler position. Configuration, split manifests, and training history are saved alongside the checkpoints. A quick integration run using separate training and validation scenes is:
+
+```bash
+python train.py --train-root /path/to/trainsets --val-root /path/to/valsets --batch-size 1 --max-steps 1 --output-dir outputs/smoke --device cuda
+```
+
+The default runs the full fixed-step budget. Optional `--early-stop` instead uses validation plateaus to adjust the learning rate and stop training; see `python train.py --help`. The previous epoch-based trainer is retained as `train_legacy.py` for controlled comparisons.
+
+Training from scratch depends on the dataset and augmentation used. The command above does not recreate the exact training set or experimental environment used for the released checkpoint. The 100,000-update budget is a training default, not a guarantee of convergence, and has not yet been validated by a completed full-length run. The available training code uses a noise scale of 0.04, whereas the paper reports 0.1; this discrepancy is being checked against the original experiment settings.
 
 ## Data
 

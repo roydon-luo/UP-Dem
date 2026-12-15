@@ -12,11 +12,24 @@ RAW_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 
 def image_tensor(path, mode):
-    with Image.open(path) as image:
-        array = np.asarray(image.convert(mode), dtype=np.float32).copy()
+    # OpenCV preserves 16-bit RGB PNGs; PIL.convert("RGB") silently quantizes them.
+    import cv2
+    array = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if array is None:
+        raise ValueError(f"Cannot read image: {path}")
+    if array.dtype not in (np.uint8, np.uint16):
+        raise ValueError(f"Expected uint8/uint16 image: {path}, {array.dtype}")
+    scale = float(np.iinfo(array.dtype).max)
+    if mode == "RGB":
+        if array.ndim != 3 or array.shape[2] != 3:
+            raise ValueError(f"Expected three-channel RGB image: {path}")
+        array = array[:, :, ::-1]
+    elif array.ndim != 2:
+        raise ValueError(f"Expected single-channel raw image: {path}")
     if array.ndim == 2:
         array = array[:, :, None]
-    return torch.from_numpy(array.transpose(2, 0, 1)) / 255.0
+    return torch.from_numpy(array.transpose(2, 0, 1).copy()).float() / scale
+
 
 
 class PairedPolarizationDataset(Dataset):
@@ -32,15 +45,19 @@ class PairedPolarizationDataset(Dataset):
             for dataset_dir in root.iterdir():
                 if not dataset_dir.is_dir():
                     continue
-                for scene_dir in dataset_dir.iterdir():
+                direct = any((dataset_dir / name).is_file() for name in ("0.png", "RGB_0.png"))
+                candidates = [dataset_dir] if direct else dataset_dir.iterdir()
+                for scene_dir in candidates:
                     if not scene_dir.is_dir():
                         continue
                     files = tuple(scene_dir / f"{angle}.png" for angle in ANGLES)
+                    if not any(path.is_file() for path in files):
+                        files = tuple(scene_dir / f"RGB_{angle}.png" for angle in ANGLES)
                     present = [path.is_file() for path in files]
                     if any(present) and not all(present):
                         raise ValueError(f"Incomplete four-angle scene: {scene_dir}")
                     if all(present):
-                        self.scenes.append((files, f"{dataset_dir.name}/{scene_dir.name}"))
+                        self.scenes.append((files, f"{root.name if direct else dataset_dir.name}/{scene_dir.name}"))
         self.scenes.sort(key=lambda scene: scene[1].lower())
         if not self.scenes:
             raise ValueError("Expected dataset/scene/{0,45,90,135}.png under: " + ", ".join(map(str, roots)))
